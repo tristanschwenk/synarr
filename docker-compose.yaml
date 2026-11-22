@@ -249,6 +249,41 @@ services:
       - sonarr
     restart: always
 
+  # --- CLEANUP (deletes media unwatched for 90 days, unless tagged janitorr_keep) ---
+  # Config: janitorr/application.yml (dry-run on by default). Logs:
+  #   docker logs -f janitorr
+  janitorr:
+    image: ghcr.io/schaka/janitorr:jvm-v2.2.2
+    container_name: janitorr
+    user: "1000:1000"
+    mem_limit: 256M
+    mem_swappiness: 0
+    environment:
+      - TZ=Europe/Paris
+      - RADARR_API_KEY=${RADARR_API_KEY:?set RADARR_API_KEY in .env}
+      - SONARR_API_KEY=${SONARR_API_KEY:?set SONARR_API_KEY in .env}
+      - JELLYFIN_API_KEY=${JELLYFIN_API_KEY:?set JELLYFIN_API_KEY in .env}
+      - JANITORR_JELLYFIN_USER=${JANITORR_JELLYFIN_USER:?set JANITORR_JELLYFIN_USER in .env}
+      - JANITORR_JELLYFIN_PASSWORD=${JANITORR_JELLYFIN_PASSWORD:?set JANITORR_JELLYFIN_PASSWORD in .env}
+      - SEERR_API_KEY=${SEERR_API_KEY:?set SEERR_API_KEY in .env}
+      - JELLYSTAT_API_KEY=${JELLYSTAT_API_KEY:?set JELLYSTAT_API_KEY in .env}
+    volumes:
+      - ./janitorr/application.yml:/config/application.yml:ro
+      - ./docker-config/janitorr/logs:/logs
+      # Same paths as Radarr and Sonarr: Janitorr gets file paths from their APIs.
+      - ./data:/data
+      - /media/raid/storage/Film:/data/media/old-movies
+      - /media/raid/storage/TVshows:/data/media/old-seriesa
+    # Jellyfin runs on the host network: reach it through the host gateway.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      - radarr
+      - sonarr
+      - jellystat
+      - seerr
+    restart: always
+
   # --- TUNNEL (only way in from the internet, no router port) ---
   cloudflared:
     image: cloudflare/cloudflared:2026.10.6

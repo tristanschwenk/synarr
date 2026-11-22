@@ -1,0 +1,133 @@
+# Janitorr: deletes movies and TV seasons nobody has watched for 90 days.
+# Template: https://github.com/Schaka/janitorr/blob/main/src/main/resources/application-template.yml
+#
+# Age of an item = its last watch in Jellystat, or its grab date in Radarr/Sonarr if never watched.
+# Keep an item forever: add the tag "janitorr_keep" to it in Radarr (movie) or Sonarr (series).
+#
+# Secrets come from the container environment (see .env.example), never from this file.
+#
+# SAFETY: dry-run is on. Janitorr only logs what it would delete:
+#   docker logs -f janitorr      (or docker-config/janitorr/logs/janitorr.log)
+# Read the list, then set dry-run to false and restart the container.
+
+logging:
+  level:
+    com.github.schaka: INFO # DEBUG or TRACE for more detail
+  file:
+    name: "/logs/janitorr.log"
+
+# Janitorr sees the same /data paths as Radarr and Sonarr (see docker-compose.yaml).
+# Jellyfin mounts the same paths too, so the "Leaving Soon" symlinks resolve there.
+file-system:
+  access: true
+  # Skip deletion while the original torrent file still exists (still seeding in Transmission).
+  validate-seeding: true
+  leaving-soon-dir: "/data/media/leaving-soon"
+  media-server-leaving-soon-dir: "/data/media/leaving-soon"
+  from-scratch: true
+  free-space-check-dir: "/data"
+
+application:
+  dry-run: true
+  run-once: false
+  whole-tv-show: false # judge and delete TV shows season by season
+  whole-show-seeding-check: false
+  leaving-soon: 14d # shown in the "Leaving Soon" collections 14 days before deletion
+  leaving-soon-threshold-offset-percent: 5
+  exclusion-tags:
+    - "janitorr_keep"
+
+  media-deletion:
+    enabled: true
+    # Key = free disk percent. 100 means "always": the rule applies whatever the free space.
+    movie-expiration:
+      100: 90d
+    season-expiration:
+      100: 90d
+
+  tag-based-deletion:
+    enabled: false
+    minimum-free-disk-percent: 100
+    schedules: []
+
+  episode-deletion:
+    enabled: false
+    clean-older-seasons: false
+    tag: janitorr_daily
+    max-episodes: 10
+    max-age: 30d
+
+clients:
+  default:
+    connect-timeout: 60s
+    read-timeout: 60s
+    level: NONE
+
+  # Radarr and Sonarr live in the vpn container's network, under a URL base.
+  sonarr:
+    enabled: true
+    url: "http://vpn:8989/sonarr"
+    api-key: "${SONARR_API_KEY}"
+    delete-empty-shows: true
+    determine-age-by: MOST_RECENT
+    import-exclusions: false
+  radarr:
+    enabled: true
+    url: "http://vpn:7878/radarr"
+    api-key: "${RADARR_API_KEY}"
+    only-delete-files: false
+    determine-age-by: MOST_RECENT
+    import-exclusions: false
+  bazarr:
+    enabled: false
+    url: "http://vpn:6767/bazarr"
+    api-key: ""
+
+  # Jellyfin runs on the host network. Deleting needs a real Jellyfin user, not only an API key.
+  jellyfin:
+    enabled: true
+    url: "http://host.docker.internal:8096"
+    api-key: "${JELLYFIN_API_KEY}"
+    username: "${JANITORR_JELLYFIN_USER}"
+    password: "${JANITORR_JELLYFIN_PASSWORD}"
+    delete: true
+    exclude-favorited: false
+    leaving-soon-tv: "Shows (Leaving Soon)"
+    leaving-soon-movies: "Movies (Leaving Soon)"
+    leaving-soon-type: MOVIES_AND_TV
+
+  emby:
+    enabled: false
+    url: ""
+    api-key: ""
+    username: ""
+    password: ""
+    delete: false
+    exclude-favorited: false
+    leaving-soon-tv: "Shows (Leaving Soon)"
+    leaving-soon-movies: "Movies (Leaving Soon)"
+    leaving-soon-type: NONE
+
+  # Clears the Seerr request of deleted media, so it can be requested again.
+  jellyseerr:
+    enabled: true
+    url: "http://seerr:5055"
+    api-key: "${SEERR_API_KEY}"
+    match-server: false
+
+  # Watch history. Jellystat runs under the /jellystat URL base (JS_BASE_URL).
+  jellystat:
+    enabled: true
+    whole-tv-show: false
+    url: "http://jellystat:3000/jellystat"
+    api-key: "${JELLYSTAT_API_KEY}"
+
+  streamystats:
+    enabled: false
+    whole-tv-show: false
+    url: ""
+    api-key: ""
+
+  janitorr-stats:
+    enabled: false
+    url: ""
