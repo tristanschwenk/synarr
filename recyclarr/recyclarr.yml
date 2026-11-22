@@ -1,0 +1,296 @@
+# yaml-language-server: $schema=https://schemas.recyclarr.dev/v8/config-schema.json
+################################################################################
+# Recyclarr: syncs TRaSH Guides quality profiles and custom formats into Radarr
+# and Sonarr. Run it on demand with `docker compose run --rm recyclarr sync`;
+# the container also syncs every day.
+#
+# Target setup: Apple TV 4K + Sonos Beam (Gen 2) with two Sonos One rears.
+# - Size cap: about 7 GB for a 2 h movie (58 MB/min), longer movies get more.
+# - Language comes first. The owner watches in the original version (VO), the
+#   family in French (VF), so the target is a MULTi file with both tracks:
+#   "Language: Original + French" scores 5000, more than anything else. When
+#   no MULTi exists yet, the profile takes a single-language release and
+#   upgrades to MULTi as soon as one appears (the movie must stay monitored).
+# - Movies: 2160p and 1080p share one quality group, so the score decides
+#   (Radarr would otherwise rank any 4K above a 1080p MULTi). HDR scores 2000,
+#   which puts 4K HDR ("4KLight" x265 re-encodes) above 1080p SDR at the same
+#   language. 720p Bluray is the last resort.
+# - Series: 1080p (4K episode releases under the cap are rare).
+# - The guide's minimum sizes are lowered: its Bluray-1080p minimum (50 MB/min)
+#   left almost no room under the cap and rejected good x265 encodes.
+# - x265 is allowed (the guide blocks it at 1080p). At a fixed size it keeps
+#   more detail than x264. Low-quality groups stay blocked by "LQ"/"FR LQ".
+# - Audio prefers Dolby Digital Plus (Atmos first) in 5.1: the Apple TV passes
+#   it to the Beam as is, over plain ARC too. DTS and TrueHD get a small
+#   penalty because the Apple TV must decode them.
+# - Image: HDR gets a small bonus; Dolby Vision without HDR10 fallback is
+#   blocked. Within the cap, the size closest to "preferred" wins ties.
+# - France French dub (VFF/VF2) over a Quebec-only dub.
+# - Indexers: set "Multi Languages" to Original + French in Radarr and Sonarr
+#   (Settings > Indexers), or "MULTi" releases count as French only and the
+#   VO profile rejects them. Do it again for any new indexer.
+# - Two profiles per app; both aim for MULTi, they differ in the fallback:
+#     "MULTi VO" (default): original audio required until a MULTi exists.
+#     "MULTi VF": French audio required until a MULTi exists.
+################################################################################
+
+radarr:
+  radarr:
+    base_url: http://vpn:7878/radarr
+    api_key: !env_var RADARR_API_KEY
+    delete_old_custom_formats: true
+
+    # Let the Repack/Proper custom formats rank repacks, not the quality.
+    media_management:
+      propers_and_repacks: do_not_prefer
+
+    quality_definition:
+      type: movie
+      # MB per minute. 58 MB/min x 120 min = about 7 GB.
+      qualities:
+        - { name: Bluray-2160p, min: 25, max: 58, preferred: 55 }
+        - { name: WEBDL-2160p, min: 25, max: 58, preferred: 55 }
+        - { name: WEBRip-2160p, min: 25, max: 58, preferred: 55 }
+        - { name: Bluray-1080p, min: 15, max: 58, preferred: 55 }
+        - { name: WEBDL-1080p, min: 12.5, max: 58, preferred: 55 }
+        - { name: WEBRip-1080p, min: 12.5, max: 58, preferred: 55 }
+        - { name: Bluray-720p, min: 10, max: 40, preferred: 35 }
+
+    quality_profiles:
+      - trash_id: 500ecc23572575511fd81893777d1e06 # [French MULTi.VF] HD Bluray + WEB
+        name: MULTi VF - 4K
+        reset_unmatched_scores:
+          enabled: true
+        qualities: &movie_qualities
+          - name: Bluray|WEB 1080p-2160p
+            qualities: [Bluray-2160p, WEBDL-2160p, WEBRip-2160p, Bluray-1080p, WEBDL-1080p, WEBRip-1080p]
+          - name: Bluray-720p
+        upgrade: &movie_upgrade
+          allowed: true
+          until_quality: Bluray|WEB 1080p-2160p
+          until_score: 10000
+        # Skip upgrades for tiny gains (a repack, a slightly better group).
+        min_upgrade_format_score: 250
+      - trash_id: 2572ce3ea4eef1c19d59e0e20ed1cea7 # [French MULTi.VO] HD Bluray + WEB
+        name: MULTi VO - 4K
+        reset_unmatched_scores:
+          enabled: true
+        qualities: *movie_qualities
+        upgrade: *movie_upgrade
+        min_upgrade_format_score: 250
+
+    # Default groups ([Unwanted] Unwanted Formats French, streaming services)
+    # sync on their own. Skip "[Optional] Golden Rule HD" so x265 is not blocked.
+    custom_format_groups:
+      skip:
+        - f8bf8eab4617f12dfdbd16303d8da245 # [Optional] Golden Rule HD
+
+    custom_formats:
+      # Audio, kept below the 500 bonus for "Original + French" so the
+      # language always wins over the audio codec.
+      - trash_ids:
+          - 1af239278386be2919e1bcee0bde047e # DD+ ATMOS
+        score: 400
+        assign_scores_to: &radarr_profiles
+          - name: MULTi VF - 4K
+          - name: MULTi VO - 4K
+      - trash_ids:
+          - 417804f7f2c4308c1f4c5d380d4c4475 # ATMOS (undefined)
+        score: 300
+        assign_scores_to: *radarr_profiles
+      - trash_ids:
+          - 185f1dd7264c4562b9022d963ac37424 # DD+
+        score: 250
+        assign_scores_to: *radarr_profiles
+      - trash_ids:
+          - c2998bd0d90ed5621d8df281e839436e # DD
+        score: 100
+        assign_scores_to: *radarr_profiles
+      # Both tracks (VO + VF) in one file: the main goal, above everything else.
+      - trash_ids:
+          - 0542a48746585dc4444bbbb8a6bdf6ea # Language: Original + French
+        score: 5000
+        assign_scores_to: *radarr_profiles
+      # Surround sound: the Beam and the two Sonos One play 5.1.
+      - trash_ids:
+          - 77ff61788dfe1097194fd8743d7b4524 # 5.1 Surround
+          - e77382bcfeba57cb83744c9c5449b401 # 7.1 Surround
+        score: 150
+        assign_scores_to: *radarr_profiles
+      # Stereo only: still allowed, but last.
+      - trash_ids:
+          - 89dac1be53d5268a7e10a19d3c896826 # 2.0 Stereo
+        score: -100
+        assign_scores_to: *radarr_profiles
+      # DTS and TrueHD: the Apple TV cannot pass them through and decodes them to PCM.
+      # Over plain (non-eARC) ARC, PCM reaches the Beam as stereo. Allowed, but after DD+/DD.
+      - trash_ids:
+          - 1c1a4c5e823891c75bc50380a6866f73 # DTS
+          - f9f847ac70a0af62ea4a08280b859636 # DTS-ES
+          - 8e109e50e0a0b83a5098b056e13bf6db # DTS-HD HRA
+          - dcf3ec6938fa32445f590a4da84256cd # DTS-HD MA
+          - 2f22d89048b01681dde8afe203bf2e95 # DTS X
+          - 3cafb66171b47f226146a0770576870f # TrueHD
+          - 496f355514737f7d83bf7aa4d24f8169 # TrueHD ATMOS
+        score: -150
+        assign_scores_to: *radarr_profiles
+      # HDR (HDR10, HDR10+, DV with fallback): the TV and the Apple TV play it.
+      # 2000 beats the best release-group tier (1800), so 4K HDR wins over
+      # 1080p SDR, but stays far below the MULTi bonus (5000).
+      - trash_ids:
+          - 493b6d1dbec3c3364c59d7607f7e3405 # HDR
+        score: 2000
+        assign_scores_to: *radarr_profiles
+      # 4K release groups: the HD guide profiles only score the HD tiers.
+      # French tiers for both profiles; international tiers only for VO (the
+      # VF guide profile gives them 0 too).
+      - trash_ids:
+          - 64f8f12bbf7472a6ccf838bfd6b5e3e8 # FR UHD Bluray Tier 01
+        score: 1800
+        assign_scores_to: *radarr_profiles
+      - trash_ids:
+          - 0dcf0c8a386d82e3f2d424189af14065 # FR UHD Bluray Tier 02
+        score: 1750
+        assign_scores_to: *radarr_profiles
+      - trash_ids:
+          - 4d74ac4c4db0b64bff6ce0cffef99bf0 # UHD Bluray Tier 01
+        assign_scores_to:
+          - name: MULTi VO - 4K
+            score: 1800
+      - trash_ids:
+          - a58f517a70193f8e578056642178419d # UHD Bluray Tier 02
+        assign_scores_to:
+          - name: MULTi VO - 4K
+            score: 1750
+      - trash_ids:
+          - e71939fae578037e7aed3ee219bbe7c1 # UHD Bluray Tier 03
+        assign_scores_to:
+          - name: MULTi VO - 4K
+            score: 1700
+      # Dolby Vision: the Apple TV 4K and the TV both play it.
+      - trash_ids:
+          - b337d6812e06c200ec9a2d3cfa9d20a7 # DV Boost
+        score: 100
+        assign_scores_to: *radarr_profiles
+      # Dolby Vision without an HDR10 fallback shows wrong colors on non-DV screens.
+      - trash_ids:
+          - 923b6abef9b17f937fab56cfcf89e1f1 # DV (w/o HDR fallback)
+        score: -10000
+        assign_scores_to: *radarr_profiles
+      # France French dub (VFF, or VF2 = France + Quebec) over a Quebec-only dub.
+      - trash_ids:
+          - 404c08fd0bd67f39b4d8e5709319094e # VFF
+          - 29b5f7b1a5f20f64228786c3ab1bdc7d # VF2
+        score: 100
+        assign_scores_to: *radarr_profiles
+      # Quebec-only dub: allowed when nothing else exists.
+      - trash_ids:
+          - b6ace47331a1d3b77942fc18156f6df6 # VFQ
+          - 95aa50f71a01c82354a7a2b385f1c4d8 # VQ
+        score: -200
+        assign_scores_to: *radarr_profiles
+
+sonarr:
+  sonarr:
+    base_url: http://vpn:8989/sonarr
+    api_key: !env_var SONARR_API_KEY
+    delete_old_custom_formats: true
+
+    # Let the Repack/Proper custom formats rank repacks, not the quality.
+    media_management:
+      propers_and_repacks: do_not_prefer
+
+    quality_definition:
+      type: series
+      # Same bitrate as the movies: about 2.6 GB for a 45 min episode.
+      qualities:
+        - { name: Bluray-1080p, min: 10, max: 58, preferred: 55 }
+        - { name: WEBDL-1080p, max: 58, preferred: 55 }
+        - { name: WEBRip-1080p, max: 58, preferred: 55 }
+        - { name: Bluray-720p, max: 40, preferred: 35 }
+
+    quality_profiles:
+      - trash_id: 58e8dc75731040612dd6f4ac0676bfd7 # [French MULTi.VF] HD Bluray + WEB (1080p)
+        name: MULTi VF - 1080p
+        reset_unmatched_scores:
+          enabled: true
+        min_upgrade_format_score: 250
+      - trash_id: 4c48f506c1116a3a57ae33f12346bd15 # [French MULTi.VO] HD Bluray + WEB (1080p)
+        name: MULTi VO - 1080p
+        reset_unmatched_scores:
+          enabled: true
+        min_upgrade_format_score: 250
+
+    custom_format_groups:
+      skip:
+        - 158188097a58d7687dee647e04af0da3 # [Optional] Golden Rule HD
+
+    custom_formats:
+      - trash_ids:
+          - 4232a509ce60c4e208d13825b7c06264 # DD+ ATMOS
+        score: 400
+        assign_scores_to: &sonarr_profiles
+          - name: MULTi VF - 1080p
+          - name: MULTi VO - 1080p
+      - trash_ids:
+          - b6fbafa7942952a13e17e2b1152b539a # ATMOS (undefined)
+        score: 300
+        assign_scores_to: *sonarr_profiles
+      - trash_ids:
+          - 63487786a8b01b7f20dd2bc90dd4a477 # DD+
+        score: 250
+        assign_scores_to: *sonarr_profiles
+      - trash_ids:
+          - dbe00161b08a25ac6154c55f95e6318d # DD
+        score: 100
+        assign_scores_to: *sonarr_profiles
+      # Both tracks (VO + VF) in one file: the main goal, above everything else.
+      - trash_ids:
+          - 10e77b96ae4770a7de645a91a53ce29a # Language: Original + French
+        score: 5000
+        assign_scores_to: *sonarr_profiles
+      # Surround sound: the Beam and the two Sonos One play 5.1.
+      - trash_ids:
+          - 3fbafa924f361e66fbc6187af82dfa85 # 5.1 Surround
+          - 204c8c3e7315bb0ea81332774fa888d6 # 7.1 Surround
+        score: 150
+        assign_scores_to: *sonarr_profiles
+      # Stereo only: still allowed, but last.
+      - trash_ids:
+          - 834e534f103938853ffced4203b53e72 # 2.0 Stereo
+        score: -100
+        assign_scores_to: *sonarr_profiles
+      # DTS and TrueHD: the Apple TV cannot pass them through and decodes them to PCM.
+      # Over plain (non-eARC) ARC, PCM reaches the Beam as stereo. Allowed, but after DD+/DD.
+      - trash_ids:
+          - 5964f2a8b3be407d083498e4459d05d0 # DTS
+          - c1a25cd67b5d2e08287c957b1eb903ec # DTS-ES
+          - cfa5fbd8f02a86fc55d8d223d06a5e1f # DTS-HD HRA
+          - c429417a57ea8c41d57e6990a8b0033f # DTS-HD MA
+          - 9d00418ba386a083fbf4d58235fc37ef # DTS X
+          - 1808e4b9cee74e064dfae3f1db99dbfe # TrueHD
+          - 0d7824bb924701997f874e7ff7d4844a # TrueHD ATMOS
+        score: -150
+        assign_scores_to: *sonarr_profiles
+      # HDR (HDR10, HDR10+, DV with fallback): a small bonus, never over language or group tier.
+      - trash_ids:
+          - 505d871304820ba7106b693be6fe4a9e # HDR
+        score: 100
+        assign_scores_to: *sonarr_profiles
+      # Dolby Vision without an HDR10 fallback shows wrong colors on non-DV screens.
+      - trash_ids:
+          - 9b27ab6498ec0f31a3353992e19434ca # DV (w/o HDR fallback)
+        score: -10000
+        assign_scores_to: *sonarr_profiles
+      # France French dub (VFF, or VF2 = France + Quebec) over a Quebec-only dub.
+      - trash_ids:
+          - 2c29a39a4fdfd6d258799bc4c09731b9 # VFF
+          - 34789ec3caa819f087e23bbf9999daf7 # VF2
+        score: 100
+        assign_scores_to: *sonarr_profiles
+      # Quebec-only dub: allowed when nothing else exists.
+      - trash_ids:
+          - 7a7f4e4f58bd1058440236d033a90b67 # VFQ
+          - 82085412d9a53ba8d8e46fc624eb701d # VQ
+        score: -200
+        assign_scores_to: *sonarr_profiles

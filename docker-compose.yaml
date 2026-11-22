@@ -225,6 +225,26 @@ services:
       - vpn
     restart: always
 
+  # --- QUALITY PROFILES (TRaSH Guides sync into Radarr and Sonarr) ---
+  # Config: recyclarr/recyclarr.yml. Syncs daily; run now with:
+  #   docker compose run --rm recyclarr sync
+  recyclarr:
+    image: ghcr.io/recyclarr/recyclarr:8.8.1
+    container_name: recyclarr
+    user: "1000:1000"
+    environment:
+      - TZ=Europe/Paris
+      - CRON_SCHEDULE=@daily
+      - RADARR_API_KEY=${RADARR_API_KEY:?set RADARR_API_KEY in .env}
+      - SONARR_API_KEY=${SONARR_API_KEY:?set SONARR_API_KEY in .env}
+    volumes:
+      - ./docker-config/recyclarr:/config
+      - ./recyclarr/recyclarr.yml:/config/recyclarr.yml:ro
+    depends_on:
+      - radarr
+      - sonarr
+    restart: always
+
   # --- TUNNEL (only way in from the internet, no router port) ---
   cloudflared:
     image: cloudflare/cloudflared:2026.10.6
