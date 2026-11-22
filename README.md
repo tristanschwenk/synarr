@@ -93,6 +93,7 @@ flowchart TB
 | **Seerr** | Media discovery & request manager | Host / Direct |
 | **Jellyfin** | Personal media player & streaming server | Host / Direct |
 | **Jellystat** | Jellyfin analytics & watch statistics | Host / Direct |
+| **Janitorr** | Deletes media nobody watched for 90 days, unless tagged `janitorr_keep` | Compose network |
 | **Synarr Hub** | Dashboard and module launcher (PWA) | Behind Caddy |
 | **Caddy** | Path router and HTTPS for `hub.<domain>` (Cloudflare DNS plugin) | Host port 443, tailnet only |
 | **cloudflared** | Cloudflare Tunnel connector (outbound only) | Compose network |
@@ -110,7 +111,8 @@ data/
 │   └── tv/
 └── media/                     # Formatted library (Jellyfin source)
     ├── movies/
-    └── tv/
+    ├── tv/
+    └── leaving-soon/          # Janitorr symlinks for the "Leaving Soon" collections
 docker-config/                 # Persistent service configurations
     ├── vpn/
     ├── transmission/
@@ -157,7 +159,7 @@ docker-config/vpn/
 
 ### 4. Set secrets
 
-Secrets (VPN credentials, database password, Jellystat JWT secret, Cloudflare tunnel token, Cloudflare API token) live in a gitignored `.env` file, not in `docker-compose.yaml`:
+Secrets (VPN credentials, database password, Jellystat JWT secret, Cloudflare tunnel token, Cloudflare API token, the API keys and Jellyfin login Janitorr uses) live in a gitignored `.env` file, not in `docker-compose.yaml`:
 
 ```bash
 cp .env.example .env
@@ -217,6 +219,61 @@ Jellyfin and Seerr go through a Cloudflare Tunnel. The hub and admin tools (`hub
 10. **Hub and Caddy**: `docker compose up -d --build hub caddy`. From a tailnet device, open `https://hub.tristanschwenk.fr`: the certificate must be valid. Host port 80 is not used (another service holds it), so always use `https://`.
 
 Tests for the proxy rules: `bash bin/test-caddy.sh` (needs Docker).
+
+---
+
+## 🧹 Automatic cleanup (Janitorr)
+
+[Janitorr](https://github.com/Schaka/janitorr) frees disk space by deleting movies and TV seasons that nobody has watched for 90 days. Config: `janitorr/application.yml`. It contains no secrets: the API keys come from `.env`.
+
+### How it decides
+
+* **Age** of a movie or a season = its last watch in Jellystat. If nobody ever watched it, the grab date in Radarr/Sonarr counts instead.
+* An item older than **90 days** is deleted, whatever the free disk space.
+* TV shows are judged **season by season**: watching season 3 does not protect season 1. When a show has no seasons left, Janitorr removes it from Sonarr. To judge whole shows instead, set `whole-tv-show: true` in `application.yml` and under `clients.jellystat`.
+* **14 days before** deletion, the item shows in the Jellyfin collections **Movies (Leaving Soon)** and **Shows (Leaving Soon)**.
+* Deletion goes through Radarr/Sonarr (files and entries), then Jellyfin (metadata), then Seerr (the request is cleared, so it can be requested again).
+* Only media downloaded by Radarr/Sonarr is handled. Items imported into the old RAID libraries (`old-movies`, `old-seriesa`) count too if Radarr/Sonarr manage them.
+
+### Keep something forever
+
+Add the tag **`janitorr_keep`** to it: in Radarr for a movie, in Sonarr for a series (Edit > Tags). Create the tag once under Settings > Tags. Remove the tag to make it eligible again. Use the bulk editor (Movies/Series > Select) to tag many items at once.
+
+### Seeding
+
+`validate-seeding: true` makes Janitorr skip an item while its torrent file still exists in `data/torrents/`. Deleting it then would free nothing, because the library file is a hardlink of the seeding file. If Transmission seeds forever, almost nothing gets deleted: set a seed limit (ratio or idle time) in Transmission and let it remove finished torrents.
+
+### First setup
+
+1. **Jellyfin**: Dashboard > Users > add a user `janitorr`, with **Allow media deletion from all libraries**. Dashboard > API Keys > add one.
+2. **Seerr**: Settings > General > API Key. **Jellystat**: Settings > API Keys > add one.
+3. Fill `JELLYFIN_API_KEY`, `JANITORR_JELLYFIN_USER`, `JANITORR_JELLYFIN_PASSWORD`, `SEERR_API_KEY`, `JELLYSTAT_API_KEY` in `.env`.
+4. Create the `janitorr_keep` tag in Radarr and Sonarr and tag what you want to keep.
+5. Start it. Jellyfin is recreated too, because it mounts `./data` and the RAID folders at `/data` so the Leaving Soon symlinks resolve (streams cut for a few seconds):
+   ```bash
+   docker compose up -d jellyfin janitorr
+   ```
+
+### Dry run, then go live
+
+`application.yml` ships with `dry-run: true`: Janitorr only logs what it would delete. The Leaving Soon collections are created even in dry-run, so they are a free preview.
+
+```bash
+docker logs -f janitorr                       # or docker-config/janitorr/logs/janitorr.log
+```
+
+When the list looks right, set `dry-run: false` in `janitorr/application.yml`, then `docker restart janitorr`. To be extra safe, turn on the Recycle Bin in Radarr and Sonarr (Settings > Media Management > Recycling Bin): their deletions then land there first.
+
+### Change the rules
+
+| Want | Edit in `application.yml` |
+| :--- | :--- |
+| Other delay | `movie-expiration` / `season-expiration`, e.g. `100: 60d` |
+| Delete only when the disk fills up | Replace the `100:` key with a free-space percent, e.g. `15: 90d` (applies only below 15% free, measured on `/data`) |
+| Longer warning | `leaving-soon: 30d` |
+| Jellyfin favorites protect items too | `exclude-favorited: true` under `clients.jellyfin` |
+
+Restart after each change: `docker restart janitorr`.
 
 ---
 
