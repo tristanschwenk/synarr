@@ -121,6 +121,10 @@ services:
       - type: bind
         source: ../
         target: /media
+      # Same paths as Radarr/Sonarr/Janitorr, so Janitorr's "Leaving Soon" symlinks resolve.
+      - ./data:/data
+      - /media/raid/storage/Film:/data/media/old-movies:ro
+      - /media/raid/storage/TVshows:/data/media/old-seriesa:ro
     restart: "unless-stopped"
     # Optional - may be necessary for docker healthcheck to pass if running in host network mode
     extra_hosts:
