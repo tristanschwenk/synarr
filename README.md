@@ -149,13 +149,22 @@ chmod +x ./bin/create-folder-structure.sh
 
 ### 3. Configure your VPN
 
-Place your OpenVPN (`client.conf` or `.ovpn`) or WireGuard configuration inside:
+Gluetun connects to **Proton VPN** (Plus plan or higher) over WireGuard, with port forwarding, so other peers can connect to Transmission. That keeps the upload ratio up on private trackers.
 
-```text
-docker-config/vpn/
+1. In the Proton account, open **Downloads → WireGuard configuration**.
+2. Choose platform **Router** (or GNU/Linux), turn on **NAT-PMP (Port Forwarding)**, pick any P2P server and create the config.
+3. Copy the `PrivateKey = ...` value from that config into `WIREGUARD_PRIVATE_KEY` in `.env`. Gluetun picks the server itself, so the rest of the file is not needed.
+4. Optional: set `VPN_SERVER_COUNTRIES` (default `Netherlands,Switzerland`).
+
+Gluetun only uses P2P servers (`PORT_FORWARD_ONLY=on`). Proton gives a new forwarded port on each connection. Gluetun opens it in its firewall and runs `vpn/transmission-port.sh`, which sets it as Transmission's peer port. Check it with:
+
+```bash
+docker logs vpn 2>&1 | grep -iE 'port forward|transmission-port'
 ```
 
-*(Refer to [Gluetun documentation](https://github.com/qdm12/gluetun-wiki) for provider-specific environment variables in `docker-compose.yaml` if needed).*
+Transmission → Preferences → Network should then show the port as **Open**.
+
+*(Other providers: see the [Gluetun wiki](https://github.com/qdm12/gluetun-wiki) and change the `vpn` environment in `docker-compose.yaml`.)*
 
 ### 4. Set secrets
 
