@@ -8,20 +8,25 @@ services:
     devices:
       - /dev/net/tun:/dev/net/tun
     environment:
-      - VPN_SERVICE_PROVIDER=custom
-      - VPN_TYPE=openvpn
-      - OPENVPN_USER=${OPENVPN_USER:?set OPENVPN_USER in .env}
-      - OPENVPN_PASSWORD=${OPENVPN_PASSWORD:?set OPENVPN_PASSWORD in .env}
+      # Proton VPN over WireGuard. The private key comes from a Proton WireGuard
+      # config generated with "NAT-PMP (Port Forwarding)" on (see README).
+      - VPN_SERVICE_PROVIDER=protonvpn
+      - VPN_TYPE=wireguard
+      - WIREGUARD_PRIVATE_KEY=${WIREGUARD_PRIVATE_KEY:?set WIREGUARD_PRIVATE_KEY in .env}
+      - SERVER_COUNTRIES=${VPN_SERVER_COUNTRIES:-Netherlands,Switzerland}
+      # Only P2P servers forward ports. Gluetun opens the forwarded port in its
+      # firewall and pushes it to Transmission on every reconnect.
+      - PORT_FORWARD_ONLY=on
+      - VPN_PORT_FORWARDING=on
+      - VPN_PORT_FORWARDING_PROVIDER=protonvpn
+      - VPN_PORT_FORWARDING_UP_COMMAND=/bin/sh /scripts/transmission-port.sh {{PORTS}}
       - TZ=Europe/Paris
-      - OPENVPN_CUSTOM_CONFIG=/gluetun/client.conf
-      - DNS_ADDRESS=1.1.1.1 # DNS classiques
-      - DOT=off # Désactive DNS-over-TLS (indispensable ici)
-      - DNS_KEEP_NAMESERVER=on # Empêche Gluetun d'écraser le DNS
       - FIREWALL_OUTBOUND_SUBNETS=192.168.1.0/24
     labels:
       - "com.centurylinklabs.watchtower.enable=true"
     volumes:
       - ./docker-config/vpn:/gluetun
+      - ./vpn/transmission-port.sh:/scripts/transmission-port.sh:ro
     ports:
       - 9091:9091 # Transmission Web UI
       - 8989:8989 # Sonarr
