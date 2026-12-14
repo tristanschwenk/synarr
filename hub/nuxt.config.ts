@@ -1,5 +1,10 @@
 // https://nuxt.com/docs/api/configuration/nuxt-config
 export default defineNuxtConfig({
+  // The module list lives in localStorage only. With SSR, the server rendered the default
+  // list and hydration glued links onto the wrong <a> (e.g. Jellystat kept Seerr's href
+  // and target=_blank), so render on the client only.
+  ssr: false,
+
   app: {
     head: {
       title: 'Synarr',
