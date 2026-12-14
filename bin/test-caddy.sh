@@ -88,10 +88,11 @@ check_redirect() { # path expected_location
   fi
 }
 
-# Bazarr and Jellystat answer the bare path with an absolute http:// redirect, which the
+# Bazarr, Jellystat and Maintainerr answer the bare path with an absolute http:// redirect, which the
 # https hub blocks. Caddy redirects to the trailing slash itself, with a relative Location.
 check_redirect /bazarr                     /bazarr/
 check_redirect /jellystat                  /jellystat/
+check_redirect /maintainerr                /maintainerr/
 
 check GET  /                               200 hub
 check GET  /manifest.webmanifest           200 hub
