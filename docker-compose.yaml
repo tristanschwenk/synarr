@@ -126,7 +126,7 @@ services:
       - type: bind
         source: ../
         target: /media
-      # Same paths as Radarr/Sonarr/Janitorr, so Janitorr's "Leaving Soon" symlinks resolve.
+      # Same /data paths as Radarr and Sonarr, so library paths match theirs.
       - ./data:/data
       - /media/raid/storage/Film:/data/media/old-movies:ro
       - /media/raid/storage/TVshows:/data/media/old-seriesa:ro
@@ -254,38 +254,32 @@ services:
       - sonarr
     restart: always
 
-  # --- CLEANUP (deletes media unwatched for 90 days, unless tagged janitorr_keep) ---
-  # Config: janitorr/application.yml (dry-run on by default). Logs:
-  #   docker logs -f janitorr
-  janitorr:
-    image: ghcr.io/schaka/janitorr:jvm-v2.2.2
-    container_name: janitorr
+  # --- CLEANUP (deletes movies and TV seasons unwatched for 90 days, unless tagged keep) ---
+  # Rules, services and API keys are set in its UI and stored in docker-config/maintainerr.
+  # UI: hub.<domain>/maintainerr (tailnet) or http://<server-ip>:6246/maintainerr (LAN).
+  # No login: LAN/tailnet only, never forward port 6246 on the router.
+  # No download client in Maintainerr: its Transmission cleanup would remove C411 torrents.
+  # URLs to enter in Settings > Services:
+  #   Jellyfin http://host.docker.internal:8096 (host network)
+  #   Radarr   http://vpn:7878, base path /radarr
+  #   Sonarr   http://vpn:8989, base path /sonarr
+  #   Seerr    http://seerr:5055
+  # Jellyfin Enhanced reads its collections at http://localhost:6246/maintainerr.
+  maintainerr:
+    image: ghcr.io/maintainerr/maintainerr:3.34.0
+    container_name: maintainerr
     user: "1000:1000"
-    mem_limit: 256M
-    mem_swappiness: 0
+    ports:
+      - 6246:6246
     environment:
       - TZ=Europe/Paris
-      - RADARR_API_KEY=${RADARR_API_KEY:?set RADARR_API_KEY in .env}
-      - SONARR_API_KEY=${SONARR_API_KEY:?set SONARR_API_KEY in .env}
-      - JELLYFIN_API_KEY=${JELLYFIN_API_KEY:?set JELLYFIN_API_KEY in .env}
-      - JANITORR_JELLYFIN_USER=${JANITORR_JELLYFIN_USER:?set JANITORR_JELLYFIN_USER in .env}
-      - JANITORR_JELLYFIN_PASSWORD=${JANITORR_JELLYFIN_PASSWORD:?set JANITORR_JELLYFIN_PASSWORD in .env}
-      - SEERR_API_KEY=${SEERR_API_KEY:?set SEERR_API_KEY in .env}
-      - JELLYSTAT_API_KEY=${JELLYSTAT_API_KEY:?set JELLYSTAT_API_KEY in .env}
+      - BASE_PATH=/maintainerr
+      - TELEMETRY=off
     volumes:
-      - ./janitorr/application.yml:/config/application.yml:ro
-      - ./docker-config/janitorr/logs:/logs
-      # Same paths as Radarr and Sonarr: Janitorr gets file paths from their APIs.
-      - ./data:/data
-      - /media/raid/storage/Film:/data/media/old-movies
-      - /media/raid/storage/TVshows:/data/media/old-seriesa
-    # Jellyfin runs on the host network: reach it through the host gateway.
+      - ./docker-config/maintainerr:/opt/data
     extra_hosts:
       - "host.docker.internal:host-gateway"
     depends_on:
-      - radarr
-      - sonarr
-      - jellystat
       - seerr
     restart: always
 

@@ -93,7 +93,7 @@ flowchart TB
 | **Seerr** | Media discovery & request manager | Host / Direct |
 | **Jellyfin** | Personal media player & streaming server | Host / Direct |
 | **Jellystat** | Jellyfin analytics & watch statistics | Host / Direct |
-| **Janitorr** | Deletes media nobody watched for 90 days, unless tagged `janitorr_keep` | Compose network |
+| **Maintainerr** | Deletes movies and TV seasons nobody watched for 90 days, unless tagged `keep` | Compose network, LAN port 6246 |
 | **Synarr Hub** | Dashboard and module launcher (PWA) | Behind Caddy |
 | **Caddy** | Path router and HTTPS for `hub.<domain>` (Cloudflare DNS plugin) | Host port 443, tailnet only |
 | **cloudflared** | Cloudflare Tunnel connector (outbound only) | Compose network |
@@ -111,8 +111,7 @@ data/
 │   └── tv/
 └── media/                     # Formatted library (Jellyfin source)
     ├── movies/
-    ├── tv/
-    └── leaving-soon/          # Janitorr symlinks for the "Leaving Soon" collections
+    └── tv/
 docker-config/                 # Persistent service configurations
     ├── vpn/
     ├── transmission/
@@ -168,7 +167,7 @@ Transmission → Preferences → Network should then show the port as **Open**.
 
 ### 4. Set secrets
 
-Secrets (VPN credentials, database password, Jellystat JWT secret, Cloudflare tunnel token, Cloudflare API token, the API keys and Jellyfin login Janitorr uses) live in a gitignored `.env` file, not in `docker-compose.yaml`:
+Secrets (VPN credentials, database password, Jellystat JWT secret, Cloudflare tunnel token, Cloudflare API token, the Radarr and Sonarr API keys Recyclarr uses) live in a gitignored `.env` file, not in `docker-compose.yaml`:
 
 ```bash
 cp .env.example .env
@@ -231,58 +230,39 @@ Tests for the proxy rules: `bash bin/test-caddy.sh` (needs Docker).
 
 ---
 
-## 🧹 Automatic cleanup (Janitorr)
+## 🧹 Automatic cleanup (Maintainerr)
 
-[Janitorr](https://github.com/Schaka/janitorr) frees disk space by deleting movies and TV seasons that nobody has watched for 90 days. Config: `janitorr/application.yml`. It contains no secrets: the API keys come from `.env`.
+[Maintainerr](https://github.com/Maintainerr/Maintainerr) frees disk space by deleting movies and TV seasons that nobody has watched for 90 days. Its rules, connections and API keys live in its UI and its database (`docker-config/maintainerr`), not in this repo.
+
+UI: `https://hub.<domain>/maintainerr` (tailnet) or `http://<server-ip>:6246/maintainerr` (LAN). Maintainerr has **no login**: never forward port 6246 on the router.
 
 ### How it decides
 
-* **Age** of a movie or a season = its last watch in Jellystat. If nobody ever watched it, the grab date in Radarr/Sonarr counts instead.
-* An item older than **90 days** is deleted, whatever the free disk space.
-* TV shows are judged **season by season**: watching season 3 does not protect season 1. When a show has no seasons left, Janitorr removes it from Sonarr. To judge whole shows instead, set `whole-tv-show: true` in `application.yml` and under `clients.jellystat`.
-* **14 days before** deletion, the item shows in the Jellyfin collections **Movies (Leaving Soon)** and **Shows (Leaving Soon)**.
-* Deletion goes through Radarr/Sonarr (files and entries), then Jellyfin (metadata), then Seerr (the request is cleared, so it can be requested again).
-* Only media downloaded by Radarr/Sonarr is handled. Items imported into the old RAID libraries (`old-movies`, `old-seriesa`) count too if Radarr/Sonarr manage them.
+* Two rules, one per collection: **Leaving soon – Movies** (Radarr) and **Leaving soon – Shows** (Sonarr, judged **season by season**).
+* A movie or season matches when nobody watched it for **76 days** (never watched: 76 days since Jellyfin added it). It then sits in its collection for **14 days** ("Media deleted after days"), then goes: 90 days in total.
+* Watching it during those 14 days makes the rule stop matching, and the next rule run takes it out of the collection.
+* Only media that Radarr or Sonarr manage matches. Without that condition Maintainerr would delete unmanaged items (old RAID libraries) through Jellyfin.
+* Deletion goes through Radarr/Sonarr (files and entry), and the Seerr request is reset so it can be requested again.
+* Rules run every 8 hours, deletions every 12 hours. Both can be run by hand in the UI.
+
+### Leaving soon in Jellyfin
+
+The Jellyfin Enhanced plugin reads Maintainerr's collections (URL `http://localhost:6246/maintainerr`, Jellyfin runs on the host network). Users see a **Leaving in Nd** badge on posters and a Leaving Soon page. Admins get **Keep** and **Postpone** in the item menu. These show in the browser and the official iOS/Android apps, not in Swiftfin or Apple TV, which still show the collections.
 
 ### Keep something forever
 
-Add the tag **`janitorr_keep`** to it: in Radarr for a movie, in Sonarr for a series (Edit > Tags). Create the tag once under Settings > Tags. Remove the tag to make it eligible again. Use the bulk editor (Movies/Series > Select) to tag many items at once.
+Add the tag **`keep`** in Radarr (movie) or Sonarr (series), or press **Keep** on the item in Jellyfin (admins). The tag was called `janitorr_keep` before; it was renamed, the tagged items kept it.
 
 ### Seeding
 
-`validate-seeding: true` makes Janitorr skip an item while its torrent file still exists in `data/torrents/`. Deleting it then would free nothing, because the library file is a hardlink of the seeding file. If Transmission seeds forever, almost nothing gets deleted: set a seed limit (ratio or idle time) in Transmission and let it remove finished torrents.
+No download client is set in Maintainerr, on purpose: its Transmission cleanup removes torrents after a ratio or 14 days, which breaks C411 seeding. Deleting a movie removes only the library hardlink; the torrent keeps seeding and its disk space comes back when the torrent is removed in Transmission.
 
-### First setup
+### Setup
 
-1. **Jellyfin**: Dashboard > Users > add a user `janitorr`, with **Allow media deletion from all libraries**. Dashboard > API Keys > add one.
-2. **Seerr**: Settings > General > API Key. **Jellystat**: Settings > API Keys > add one.
-3. Fill `JELLYFIN_API_KEY`, `JANITORR_JELLYFIN_USER`, `JANITORR_JELLYFIN_PASSWORD`, `SEERR_API_KEY`, `JELLYSTAT_API_KEY` in `.env`.
-4. Create the `janitorr_keep` tag in Radarr and Sonarr and tag what you want to keep.
-5. Start it. Jellyfin is recreated too, because it mounts `./data` and the RAID folders at `/data` so the Leaving Soon symlinks resolve (streams cut for a few seconds):
-   ```bash
-   docker compose up -d jellyfin janitorr
-   ```
-
-### Dry run, then go live
-
-`application.yml` ships with `dry-run: true`: Janitorr only logs what it would delete. The Leaving Soon collections are created even in dry-run, so they are a free preview.
-
-```bash
-docker logs -f janitorr                       # or docker-config/janitorr/logs/janitorr.log
-```
-
-When the list looks right, set `dry-run: false` in `janitorr/application.yml`, then `docker restart janitorr`. To be extra safe, turn on the Recycle Bin in Radarr and Sonarr (Settings > Media Management > Recycling Bin): their deletions then land there first.
-
-### Change the rules
-
-| Want | Edit in `application.yml` |
-| :--- | :--- |
-| Other delay | `movie-expiration` / `season-expiration`, e.g. `100: 60d` |
-| Delete only when the disk fills up | Replace the `100:` key with a free-space percent, e.g. `15: 90d` (applies only below 15% free, measured on `/data`) |
-| Longer warning | `leaving-soon: 30d` |
-| Jellyfin favorites protect items too | `exclude-favorited: true` under `clients.jellyfin` |
-
-Restart after each change: `docker restart janitorr`.
+1. Start it: `docker compose up -d --no-deps maintainerr`.
+2. Settings > Services: Jellyfin `http://host.docker.internal:8096` (new API key + admin user), Radarr `http://vpn:7878` base path `/radarr`, Sonarr `http://vpn:8989` base path `/sonarr`, Seerr `http://seerr:5055`. Leave download clients empty.
+3. Build the two rules (conditions: managed by Radarr/Sonarr, tags do not contain `keep`, last viewed before 76 days or never viewed and added before 76 days). Check them with **Test Media**.
+4. Start with "Media deleted after days" at 36500, read the collections, then set 14. Maintainerr has no dry-run mode. Turn on the Recycling Bin in Radarr and Sonarr (Settings > Media Management) for an extra safety net.
 
 ---
 
