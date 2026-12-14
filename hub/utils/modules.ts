@@ -23,6 +23,7 @@ export const DEFAULT_MODULES: Module[] = [
   { id: 'prowlarr', name: 'Prowlarr', url: '/prowlarr/', active: true, description: 'Indexer manager', defaultPort: 9696, port: 9696, useCustomUrl: false, customUrl: '', openInNewTab: false },
   { id: 'transmission', name: 'Transmission', url: '/transmission/', active: true, description: 'BitTorrent client', defaultPort: 9091, port: 9091, useCustomUrl: false, customUrl: '', openInNewTab: false },
   { id: 'jellystat', name: 'Jellystat', url: '/jellystat/', active: false, description: 'Jellyfin statistics & analytics', defaultPort: 3001, port: 3001, useCustomUrl: false, customUrl: '', openInNewTab: false },
+  { id: 'maintainerr', name: 'Maintainerr', url: '/maintainerr/', active: true, description: 'Library cleanup & leaving soon', defaultPort: 6246, port: 6246, useCustomUrl: false, customUrl: '', openInNewTab: false },
   { id: 'seerr', name: 'Seerr', url: SEERR_URL, active: true, description: 'Media request management', defaultPort: 5055, port: 5055, useCustomUrl: true, customUrl: SEERR_URL, openInNewTab: true },
   { id: 'bazarr', name: 'Bazarr', url: '/bazarr/', active: false, description: 'Subtitle manager', defaultPort: 6767, port: 6767, useCustomUrl: false, customUrl: '', openInNewTab: false },
 ]

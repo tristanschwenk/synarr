@@ -64,6 +64,13 @@ const iconMap: Record<string, string[]> = {
     'M12 20V4',
     'M6 20v-6'
   ],
+  // Maintainerr — trash can with clock (cleanup on a timer)
+  maintainerr: [
+    'M3 6h18',
+    'M8 6V4h8v2',
+    'M5 6l1 14h12l1-14',
+    'M12 10v4l2 2'
+  ],
   // Seerr / Overseerr — magnifying glass + star
   seerr: [
     'M11 11m-7 0a7 7 0 1 0 14 0a7 7 0 1 0 -14 0',

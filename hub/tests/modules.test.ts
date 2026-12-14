@@ -57,4 +57,12 @@ describe('migrateModules', () => {
     const out = migrateModules(stored, DEFAULT_MODULES)
     expect(out.map(m => m.id).sort()).toEqual(DEFAULT_MODULES.map(m => m.id).sort())
   })
+
+  it('stored list without maintainerr -> appended from defaults as iframe module at /maintainerr/', () => {
+    const stored = [{ id: 'radarr', name: 'Radarr', url: '/radarr', active: true, useCustomUrl: false, customUrl: '' }]
+    const mt = find(migrateModules(stored, DEFAULT_MODULES), 'maintainerr')
+    expect(mt.url).toBe('/maintainerr/')
+    expect(mt.openInNewTab).toBe(false)
+    expect(mt.active).toBe(true)
+  })
 })
