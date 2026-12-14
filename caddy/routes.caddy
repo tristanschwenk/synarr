@@ -35,6 +35,12 @@ handle @jellystat {
 	reverse_proxy jellystat:3000
 }
 
+# Maintainerr serves under BASE_PATH=/maintainerr, so the path is passed as is.
+# No login in Maintainerr: this Caddy is tailnet only.
+handle /maintainerr* {
+	reverse_proxy maintainerr:6246
+}
+
 handle {
 	reverse_proxy hub:3000
 }

@@ -2,7 +2,7 @@
 # Checks caddy/routes.caddy: each path reaches the right upstream.
 # The real Caddyfile needs the Cloudflare DNS plugin and a token, so this test serves the
 # routes alone on plain HTTP with the stock Caddy image.
-# Runs Caddy and three fake upstreams (hub, vpn, jellystat) on a throwaway Docker network.
+# Runs Caddy and four fake upstreams (hub, vpn, jellystat, maintainerr) on a throwaway Docker network.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -15,7 +15,7 @@ IMAGE="caddy:2-alpine"
 [[ -f "$ROOT/caddy/routes.caddy" ]] || { echo "missing caddy/routes.caddy"; exit 1; }
 
 cleanup() {
-  docker rm -f "$NET-caddy" "$NET-hub" "$NET-vpn" "$NET-jellystat" >/dev/null 2>&1 || true
+  docker rm -f "$NET-caddy" "$NET-hub" "$NET-vpn" "$NET-jellystat" "$NET-maintainerr" >/dev/null 2>&1 || true
   docker network rm "$NET" >/dev/null 2>&1 || true
   rm -rf "$TMP"
 }
@@ -32,6 +32,11 @@ cat > "$TMP/jellystat" <<'EOF'
 	respond "jellystat"
 }
 EOF
+cat > "$TMP/maintainerr" <<'EOF'
+:6246 {
+	respond "maintainerr"
+}
+EOF
 : > "$TMP/vpn"
 for p in 7878 8989 9696 6767 9091; do
   printf ':%s {\n\trespond "vpn-%s"\n}\n' "$p" "$p" >> "$TMP/vpn"
@@ -44,7 +49,7 @@ cat > "$TMP/Caddyfile" <<'EOF2'
 EOF2
 
 docker network create "$NET" >/dev/null
-for name in hub vpn jellystat; do
+for name in hub vpn jellystat maintainerr; do
   docker run -d --name "$NET-$name" --network "$NET" --network-alias "$name" \
     -v "$TMP/$name:/etc/caddy/Caddyfile:ro" "$IMAGE" >/dev/null
 done
@@ -102,5 +107,9 @@ check GET  /seerr/                         200 hub
 # Jellystat's page loads its bundle from /assets/ at the root; the hub never uses /assets/.
 check GET  /assets/index-DZH55QAA.js       200 jellystat
 check GET  /_nuxt/entry.js                 200 hub
+check GET  /settings                       200 hub
+# Maintainerr serves under BASE_PATH=/maintainerr: no path strip.
+check GET  /maintainerr/                   200 maintainerr
+check GET  /maintainerr/api/health/ready   200 maintainerr
 
 exit "$fail"
